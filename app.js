@@ -98,7 +98,96 @@ function load(){try{const s=JSON.parse(localStorage.getItem('kanagrid.v1'));if(s
   return{items:{},settings:{newPerDay:20},stats:{byDay:{},correct:0,total:0},confusion:{},learnedRows:0}}
 function save(){localStorage.setItem('kanagrid.v1',JSON.stringify(S));renderHead()}
 async function loadData(){if(KANJI)return;const[k,v]=await Promise.all([fetch('data/kanji.json').then(r=>r.json()),fetch('data/vocab.json').then(r=>r.json())]);
-  KANJI=k;VOCAB=v;k.forEach(x=>kanjiByChar[x[0]]=x);v.forEach(x=>vocabById[x[0]+'|'+x[1]]=x)}
+  KANJI=k;VOCAB=v;loadStrokeKana();k.forEach(x=>kanjiByChar[x[0]]=x);v.forEach(x=>vocabById[x[0]+'|'+x[1]]=x)}
+
+/* ----- stroke order (KanjiVG, CC BY-SA 3.0) + sentences (Tatoeba, CC BY 2.0 FR) ----- */
+let STROKE_KANA=null,STROKE_KANJI=null,SENT=null;
+const _loading={};
+function loadJsonOnce(key,url,set){if(!_loading[key])_loading[key]=fetch(url).then(r=>r.json()).then(d=>{set(d);return d}).catch(()=>null);return _loading[key]}
+const loadStrokeKana=()=>STROKE_KANA?Promise.resolve(STROKE_KANA):loadJsonOnce('sk','data/strokes-kana.json',d=>STROKE_KANA=d);
+const loadStrokeKanji=()=>STROKE_KANJI?Promise.resolve(STROKE_KANJI):loadJsonOnce('sj','data/strokes-kanji.json',d=>STROKE_KANJI=d);
+const loadSentences=()=>SENT?Promise.resolve(SENT):loadJsonOnce('sent','data/sentences.json',d=>SENT=d);
+const isKanaChar=c=>/[\u3040-\u30ff]/.test(c);
+function strokeHtml(chars){return `<div class="strokewidget" data-chars="${esc(chars)}">
+  <div class="strokebox"><span class="muted small">loading stroke order…</span></div>
+  <div class="strokecontrols">
+    <button data-act="play" title="Replay stroke order">▶ Replay</button>
+    <button data-act="numbers" title="Toggle stroke numbers"># Numbers</button>
+    <select data-act="speed" title="Animation speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+    ${[...chars].length===1?'<button data-act="trace" title="Trace over the ghost">✎ Trace</button><button data-act="checktrace" style="display:none">Check trace</button><button data-act="cleartrace" style="display:none">Clear</button>':''}
+  </div><div class="tracemsg muted small"></div></div>`}
+function initStrokeWidgets(){document.querySelectorAll('.strokewidget:not(.mounted)').forEach(el=>{el.classList.add('mounted');mountStroke(el)})}
+async function mountStroke(el){
+  const chars=[...el.dataset.chars];
+  const needKana=chars.some(isKanaChar),needKanji=chars.some(c=>!isKanaChar(c));
+  const [kana,kanji]=await Promise.all([needKana?loadStrokeKana():null,needKanji?loadStrokeKanji():null]);
+  const box=el.querySelector('.strokebox');if(!box.isConnected)return;
+  let any=false;
+  box.innerHTML=chars.map(ch=>{
+    const paths=(isKanaChar(ch)?kana:kanji)?.[ch];
+    if(!paths)return `<div class="charwrap"><div class="glyph" style="font-size:64px">${esc(ch)}</div></div>`;
+    any=true;
+    const ghost=paths.map(d=>`<path class="ghost" d="${d}"/>`).join('');
+    const ink=paths.map(d=>`<path class="ink" d="${d}"/>`).join('');
+    const nums=paths.map((d,i)=>{const m=d.match(/^[Mm](-?[\d.]+),(-?[\d.]+)/);
+      return m?`<text class="snum" x="${+m[1]-4}" y="${+m[2]-3}">${i+1}</text>`:''}).join('');
+    return `<div class="charwrap"><svg viewBox="0 0 109 109" role="img" aria-label="Stroke order for ${esc(ch)}">
+      <line class="gridline" x1="54.5" y1="0" x2="54.5" y2="109"/><line class="gridline" x1="0" y1="54.5" x2="109" y2="54.5"/>
+      ${ghost}${ink}<g class="snums" style="display:none">${nums}</g></svg>
+      <canvas class="tracecanvas" style="display:none"></canvas></div>`}).join('');
+  if(!any){box.innerHTML='<span class="muted small">No stroke data for this character.</span>';return}
+  const play=()=>{const speed=+el.querySelector('[data-act=speed]').value||1;let delay=0;
+    el.querySelectorAll('svg').forEach(svg=>{svg.querySelectorAll('.ink').forEach(path=>{
+      const len=path.getTotalLength();const dur=Math.max(0.18,len/(150*speed));
+      path.style.transition='none';path.style.strokeDasharray=len;path.style.strokeDashoffset=len;
+      path.getBoundingClientRect();
+      path.style.transition=`stroke-dashoffset ${dur}s linear ${delay}s`;
+      path.style.strokeDashoffset='0';delay+=dur+0.18/speed})})};
+  el.querySelector('[data-act=play]').onclick=play;
+  el.querySelector('[data-act=numbers]').onclick=e=>{el.querySelectorAll('.snums').forEach(g=>{
+    g.style.display=g.style.display==='none'?'':'none'});e.currentTarget.classList.toggle('on')};
+  const traceBtn=el.querySelector('[data-act=trace]');
+  if(traceBtn){let userPts=[],drawing=false,ctx=null,canvas=null;
+    const setup=()=>{canvas=el.querySelector('.tracecanvas');const wrap=el.querySelector('.charwrap');
+      const r=wrap.getBoundingClientRect();canvas.width=r.width*2;canvas.height=r.height*2;
+      canvas.style.display='';ctx=canvas.getContext('2d');
+      ctx.lineWidth=7;ctx.lineCap='round';ctx.strokeStyle='#58a6ff'};
+    traceBtn.onclick=()=>{setup();userPts=[];
+      el.querySelector('[data-act=checktrace]').style.display='';
+      el.querySelector('[data-act=cleartrace]').style.display='';
+      el.querySelector('.tracemsg').textContent='Draw over the ghost character, stroke by stroke.'};
+    const pos=e=>{const r=canvas.getBoundingClientRect();
+      return[(e.clientX-r.left)*canvas.width/r.width,(e.clientY-r.top)*canvas.height/r.height]};
+    el.addEventListener('pointerdown',e=>{if(!ctx||e.target!==canvas)return;drawing=true;
+      const[x,y]=pos(e);userPts.push([x,y]);ctx.beginPath();ctx.moveTo(x,y);e.preventDefault()});
+    el.addEventListener('pointermove',e=>{if(!drawing)return;const[x,y]=pos(e);
+      userPts.push([x,y]);ctx.lineTo(x,y);ctx.stroke()});
+    el.addEventListener('pointerup',()=>drawing=false);
+    el.querySelector('[data-act=cleartrace]').onclick=()=>{if(ctx)ctx.clearRect(0,0,canvas.width,canvas.height);userPts=[]};
+    el.querySelector('[data-act=checktrace]').onclick=()=>{
+      if(!userPts.length){el.querySelector('.tracemsg').textContent='Draw something first.';return}
+      const scale=canvas.width/109;let total=0,hit=0;
+      el.querySelectorAll('.ghost').forEach(path=>{const L=path.getTotalLength();
+        for(let d=0;d<=L;d+=4){const pt=path.getPointAtLength(d);total++;
+          const gx=pt.x*scale,gy=pt.y*scale;
+          if(userPts.some(([x,y])=>(x-gx)**2+(y-gy)**2<(16*scale/2)**2))hit++}});
+      const pct=total?Math.round(100*hit/total):0;
+      el.querySelector('.tracemsg').innerHTML=`Trace coverage: <b>${pct}%</b> of the ghost strokes — ${pct>=80?'excellent shape.':pct>=55?'close; watch the parts you missed.':'keep practicing; replay the animation and follow along.'}`};
+  }
+  play();
+}
+function sentenceHtml(expr,count=2){
+  if(!SENT)return `<div class="sentencebox" data-expr="${esc(expr)}" data-count="${count}"></div>`;
+  const list=SENT[expr];if(!list||!list.length)return '';
+  return list.slice(0,count).map(([ja,en,matched])=>{
+    const i=ja.indexOf(matched);
+    const jaHtml=i>=0?esc(ja.slice(0,i))+'<mark>'+esc(matched)+'</mark>'+esc(ja.slice(i+matched.length)):esc(ja);
+    return `<div class="sentence"><div class="ja">${jaHtml}</div><div class="en muted">${esc(en)}</div></div>`}).join('')
+    +'<div class="muted small sentattr">Example sentence'+(Math.min(count,list.length)>1?'s':'')+' from Tatoeba (CC BY 2.0 FR)</div>';
+}
+function initSentenceWidgets(){const els=document.querySelectorAll('.sentencebox:not(.mounted)');
+  if(!els.length)return;els.forEach(el=>el.classList.add('mounted'));
+  loadSentences().then(()=>els.forEach(el=>{if(el.isConnected)el.outerHTML=sentenceHtml(el.dataset.expr,+el.dataset.count||2)}))}
 const now=()=>Date.now();
 const dueItems=()=>Object.entries(S.items).filter(([,it])=>it.due<=now()).sort((a,b)=>a[1].due-b[1].due);
 function itemInfo(id){
@@ -194,11 +283,11 @@ async function viewLearn(){await loadData();const batch=nextLessonBatch();
     const id=ids[idx],info=itemInfo(id);
     if(!S.items[id])S.items[id]=srsNew(now());
     let body='';
-    if(info.type==='kana')body=`<div class="glyph">${info.glyph}</div><div class="reading">${info.reading}</div>
+    if(info.type==='kana')body=`<div class="glyph">${info.glyph}</div>${strokeHtml(info.glyph)}<div class="reading">${info.reading}</div>
       <div class="chips"><span class="chip">${info.script}</span></div>
       ${MNEMONIC[info.glyph]?`<p class="muted">${esc(MNEMONIC[info.glyph])}</p>`:''}
       <p class="muted small">Say it out loud. Picture the shape. You'll type this reading in reviews.</p>`;
-    else if(info.type==='kanji')body=`<div class="glyph">${info.glyph}</div>
+    else if(info.type==='kanji')body=`<div class="glyph">${info.glyph}</div>${strokeHtml(info.glyph)}
       <div class="meaning">${esc(info.meanings.join(' · '))}</div>
       <div class="chips"><span class="chip">On <b>${esc(info.on.map(hiraToKata).join('、')||'—')}</b></span>
       <span class="chip">Kun <b>${esc(info.kun.join('、')||'—')}</b></span>
@@ -209,11 +298,12 @@ async function viewLearn(){await loadData();const batch=nextLessonBatch();
     else body=`<div class="glyph word">${esc(info.glyph)}</div><div class="reading">${esc(info.reading)}</div>
       <div class="meaning">${esc(info.meanings[0])}</div>
       <div class="chips"><span class="chip">JLPT N${info.jlpt}</span></div>
-      <p class="muted small">Template example: 「${esc(info.glyph)}」を勉強しています。(I'm studying “${esc(info.meanings[0].split(',')[0])}”.)</p>`;
+      ${[...info.glyph].length<=4?strokeHtml(info.glyph):''}${sentenceHtml(info.glyph,2)}`;
     $('#main').innerHTML=`<div class="card"><p class="muted small">${esc(batch.title)} · ${idx+1}/${ids.length}</p>
       <div class="prompt">${body}</div>
       <div class="row" style="justify-content:center"><button class="bigbtn" id="nextbtn">${idx+1<ids.length?'Got it — next':'Got it — finish'}</button>
       ${'speechSynthesis' in window?'<button class="bigbtn alt" id="saybtn">🔊 Hear it</button>':''}</div></div>`;
+    initStrokeWidgets();initSentenceWidgets();
     $('#nextbtn').onclick=()=>{idx++;save();show()};
     const sb=$('#saybtn');if(sb)sb.onclick=()=>speak(info.type==='kanji'?(info.kun[0]||info.on[0]||info.glyph):info.type==='vocab'?info.reading:info.glyph)};
   show()}
@@ -222,7 +312,7 @@ function exampleWords(ch){const ws=VOCAB.filter(w=>w[0].includes(ch)).slice(0,4)
 function speak(text){try{const u=new SpeechSynthesisUtterance(text);u.lang='ja-JP';u.rate=0.85;speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}}
 /* ----- Review ----- */
 let session=null;
-async function viewReview(){await loadData();
+async function viewReview(){await loadData();await loadSentences();
   if(!session||!session.queue.length){const due=dueItems().map(([id])=>id).filter(id=>itemInfo(id));
     if(!due.length){$('#main').innerHTML=`<div class="card"><h2>Nothing due</h2><p class="muted">Reviews are scheduled by spaced repetition. Learn new items or come back later.</p>
       <button class="bigbtn" onclick="go('learn')">Learn new</button></div>`;return}
@@ -233,6 +323,7 @@ function questionFor(id){const info=itemInfo(id),it=S.items[id];
   if(info.type==='kanji'){const readingTurn=it.reps%2===1;
     return readingTurn?{info,kind:'reading',prompt:'Type a reading (on or kun)',expected:[...info.on,...info.kun]}
       :{info,kind:'meaning',prompt:'Type the meaning',expected:info.meanings}}
+  if(SENT&&SENT[info.glyph]&&it.reps%7===6)return{info,kind:'sentence',prompt:'Type the reading of the highlighted word',expected:[info.reading],sentence:SENT[info.glyph][0]};
   const listening=it.reps%5===4&&'speechSynthesis' in window;
   if(listening)return{info,kind:'listening',prompt:'Listen, then type what you heard (reading)',expected:[info.reading]};
   return it.reps%2===0?{info,kind:'reading',prompt:'Type the reading',expected:[info.reading]}
@@ -241,7 +332,8 @@ function askNext(){if(!session.queue.length){const{done,correct}=session;session
     $('#main').innerHTML=`<div class="card"><h2>Session complete</h2><p>${correct}/${done} correct first try.</p>
     <div class="row"><button class="bigbtn" onclick="go('today')">Today</button><button class="bigbtn alt" onclick="go('learn')">Learn more</button></div></div>`;return}
   const id=session.queue[0],q=questionFor(id),info=q.info;
-  const glyphHtml=q.kind==='listening'?'<div class="glyph">🔊</div>':`<div class="glyph ${info.type==='vocab'?'word':''}">${esc(info.glyph)}</div>`;
+  const glyphHtml=q.kind==='sentence'?`<div class="sentence big"><div class="ja">${(()=>{const[ja,,m]=q.sentence;const i=ja.indexOf(m);return i>=0?esc(ja.slice(0,i))+'<mark>'+esc(m)+'</mark>'+esc(ja.slice(i+m.length)):esc(ja)})()}</div></div>`
+    :q.kind==='listening'?'<div class="glyph">🔊</div>':`<div class="glyph ${info.type==='vocab'?'word':''}">${esc(info.glyph)}</div>`;
   $('#main').innerHTML=`<div class="card"><p class="muted small">${session.done+1} · ${session.queue.length} left · ${info.type}${info.jlpt?' · JLPT N'+info.jlpt:''}</p>
     <div class="prompt">${glyphHtml}<p class="muted">${q.prompt}</p>
     ${q.kind==='listening'?'<button class="bigbtn alt" id="replay">🔊 Play again</button>':''}</div>
@@ -265,7 +357,9 @@ function askNext(){if(!session.queue.length){const{done,correct}=session;session
       :info.type==='kanji'?`${info.glyph} — ${info.meanings.join(' · ')} · on ${info.on.map(hiraToKata).join('、')} · kun ${info.kun.join('、')}`
       :`${info.glyph}（${info.reading}）— ${info.meanings[0]}`;
     $('#fb').innerHTML=`<div class="feedback ${ok?'ok':'bad'}">${ok?'✓ Correct':'✗ Not quite'} — ${esc(answerText)}</div>
+      ${info.type==='vocab'?sentenceHtml(info.glyph,1):strokeHtml(info.glyph)}
       <div class="grades">${['Again','Hard','Good','Easy'].map((g,i)=>`<button data-g="${i}" class="${(ok?2:0)===i?'suggest':''}">${g}<small>${['10 min','short','normal','long'][i]}</small></button>`).join('')}</div>`;
+    initStrokeWidgets();initSentenceWidgets();
     document.querySelectorAll('.grades button').forEach(b=>b.onclick=()=>{
       S.items[id]=srsGrade(S.items[id],+b.dataset.g,now());
       session.queue.shift();
@@ -301,13 +395,26 @@ async function viewChart(){await loadData();
     <div class="kanjigrid">${kjCells}</div><div id="kdetail"></div></div>`}
 window.kanjiDetail=ch=>{const k=kanjiByChar[ch];if(!k)return;const it=S.items['kj:'+ch];
   const el=$('#kdetail')||$('#main');
-  el.innerHTML=`<div class="card detail" style="margin-top:14px"><div class="prompt"><div class="glyph">${ch}</div>
+  el.innerHTML=`<div class="card detail" style="margin-top:14px"><div class="prompt"><div class="glyph">${ch}</div>${strokeHtml(ch)}
     <div class="meaning">${esc(k[1].join(' · '))}</div>
     <div class="chips"><span class="chip">On <b>${esc(k[2].map(hiraToKata).join('、')||'—')}</b></span>
     <span class="chip">Kun <b>${esc(k[3].join('、')||'—')}</b></span><span class="chip">${k[4]} strokes</span>
     ${k[5]?`<span class="chip">JLPT N${k[5]}</span>`:''}${k[6]?`<span class="chip">freq #${k[6]}</span>`:''}
     <span class="chip">${it?'interval '+it.interval+'d · '+it.reps+' reviews':'not introduced yet'}</span></div>
     ${k[7].length?`<p class="muted">Components: ${esc(k[7].join(' + '))}</p>`:''}${exampleWords(ch)}</div></div>`;
+  initStrokeWidgets();
+  el.scrollIntoView({behavior:'smooth',block:'nearest'})};
+
+window.vocabDetail=async(exprEnc,readingEnc)=>{const expr=decodeURIComponent(exprEnc),reading=decodeURIComponent(readingEnc);
+  const w=vocabById[expr+'|'+reading];if(!w)return;await loadSentences();
+  const el=$('#kdetail')||$('#main');
+  el.innerHTML=`<div class="card detail" style="margin-top:14px"><div class="prompt">
+    <div class="glyph word">${esc(w[0])}</div>${[...w[0]].length<=4?strokeHtml(w[0]):''}
+    <div class="reading">${esc(w[1])}</div><div class="meaning">${esc(w[2])}</div>
+    <div class="chips"><span class="chip">JLPT N${w[3]}</span></div>
+    ${sentenceHtml(w[0],2)||'<p class="muted small">No example sentence in the corpus for this word yet.</p>'}
+    </div></div>`;
+  initStrokeWidgets();initSentenceWidgets();
   el.scrollIntoView({behavior:'smooth',block:'nearest'})};
 /* ----- Browse ----- */
 async function viewBrowse(){await loadData();
@@ -322,7 +429,7 @@ async function viewBrowse(){await loadData();
     const vhits=VOCAB.filter(w=>w[0].includes(q)||w[1].includes(q)||w[2].toLowerCase().includes(q)).slice(0,20);
     el.innerHTML=khits.map(k=>`<div class="result" onclick="kanjiDetail('${k[0]}')"><span class="w">${k[0]}</span>
       <span class="muted">${esc(k[1].join(' · '))} · ${esc(k[2].map(hiraToKata).join('、'))} ${esc(k[3].join('、'))}</span></div>`).join('')
-      +vhits.map(w=>`<div class="result"><span class="w">${esc(w[0])}</span> <span class="muted">（${esc(w[1])}）${esc(w[2])} · N${w[3]}</span></div>`).join('')
+      +vhits.map(w=>`<div class="result" onclick="vocabDetail('${encodeURIComponent(w[0])}','${encodeURIComponent(w[1])}')"><span class="w">${esc(w[0])}</span> <span class="muted">（${esc(w[1])}）${esc(w[2])} · N${w[3]}</span></div>`).join('')
       ||'<p class="muted">No matches.</p>'}}
 /* ----- Speed ----- */
 async function viewSpeed(){await loadData();

@@ -68,3 +68,24 @@ footer{max-width:1060px;margin:auto;padding:8px 16px 32px;color:var(--muted);fon
 textarea{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:12px;padding:12px;font-size:14px;min-height:90px}
 label{font-size:14px;color:var(--muted)}
 </style>
+/* stroke order */
+.strokewidget{margin:10px auto;max-width:340px}
+.strokebox{display:flex;gap:8px;justify-content:center}
+.charwrap{position:relative;width:150px;height:150px;flex:none;background:var(--panel2);border:1px solid var(--line);border-radius:12px}
+.charwrap svg{width:100%;height:100%;display:block}
+.charwrap .ghost{fill:none;stroke:#3a465a;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round}
+.charwrap .ink{fill:none;stroke:var(--shu);stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round}
+.charwrap .gridline{stroke:var(--line);stroke-width:.6;stroke-dasharray:3 3}
+.charwrap .snum{font-size:8px;fill:var(--amber);font-weight:700}
+.tracecanvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.strokecontrols{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-top:8px}
+.strokecontrols button,.strokecontrols select{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:9px;padding:8px 12px;font-size:14px;cursor:pointer;min-height:40px}
+.strokecontrols button.on{border-color:var(--amber);color:var(--amber)}
+.tracemsg{text-align:center;margin-top:6px;min-height:18px}
+/* sentences */
+.sentence{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:10px auto;max-width:560px;text-align:left}
+.sentence .ja{font-size:21px;line-height:1.6}
+.sentence.big .ja{font-size:27px;text-align:center}
+.sentence .en{font-size:15px;margin-top:4px}
+.sentence mark{background:rgba(235,71,31,.35);color:var(--text);border-radius:4px;padding:0 3px}
+.sentattr{text-align:center;margin-top:2px}
